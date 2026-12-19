@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: attestation-viewer-config
+  namespace: attestation-viewer
+data:
+  ATTESTATION_VIEWER_REGISTRY_HOST: "nexus-oci-9xhds.apps.ocp.kjgdq.sandbox2980.opentlc.com"
+  ATTESTATION_VIEWER_REGISTRY_SCHEME: "https"
+  ATTESTATION_VIEWER_COSIGN_TUF_MIRROR: "https://tuf-trusted-artifact-signer.apps.ocp.kjgdq.sandbox2980.opentlc.com"
+  ATTESTATION_VIEWER_REKOR_UI_URL: "https://rekor-search-ui-trusted-artifact-signer.apps.ocp.kjgdq.sandbox2980.opentlc.com"
