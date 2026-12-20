@@ -18,6 +18,11 @@
  */
 import { useState, useCallback } from 'react';
 import {
+  Card,
+  CardBody,
+  CardTitle,
+  Flex,
+  FlexItem,
   Label,
   DescriptionList,
   DescriptionListGroup,
@@ -54,6 +59,63 @@ function buildTypeShortName(buildType?: string): string {
   if (buildType.includes('PipelineRun')) return 'PipelineRun';
   if (buildType.includes('TaskRun')) return 'TaskRun';
   return buildType;
+}
+
+function StatBox({ title, value }: { title: string; value: string | number }) {
+  return (
+    <div style={{
+      textAlign: 'center',
+      padding: '16px 24px',
+      borderRadius: '8px',
+      backgroundColor: '#f0f0f0',
+      minWidth: '100px',
+    }}>
+      <div style={{ fontSize: '28px', fontWeight: 700, color: '#151515' }}>{value}</div>
+      <div style={{ fontSize: '12px', color: '#6a6e73', marginTop: '4px' }}>{title}</div>
+    </div>
+  );
+}
+
+function formatDuration(startIso: string, endIso: string): string {
+  if (!startIso || !endIso) return '-';
+  const ms = new Date(endIso).getTime() - new Date(startIso).getTime();
+  if (ms < 0) return '-';
+  const totalSec = Math.floor(ms / 1000);
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (min === 0) return `${sec}s`;
+  return `${min}m ${sec}s`;
+}
+
+function extractSlsaSummary(payload: Record<string, unknown>) {
+  const pred = payload?.predicate as Record<string, unknown> | undefined;
+  if (!pred) return null;
+
+  const meta = pred.metadata as Record<string, string> | undefined;
+  const started = meta?.buildStartedOn ?? '';
+  const finished = meta?.buildFinishedOn ?? '';
+  const duration = formatDuration(started, finished);
+
+  const inv = pred.invocation as Record<string, unknown> | undefined;
+  const env = inv?.environment as Record<string, unknown> | undefined;
+  const labels = env?.labels as Record<string, string> | undefined;
+  const params = inv?.parameters as Record<string, unknown> | undefined;
+
+  const buildType = (pred.buildType as string) ?? '';
+  const bc = pred.buildConfig as Record<string, unknown[]> | undefined;
+  const materials = (pred.materials as unknown[]) ?? [];
+
+  if (buildType.includes('PipelineRun')) {
+    const tasks = (bc?.tasks ?? []) as Record<string, unknown>[];
+    const totalResults = tasks.reduce((sum, t) => sum + ((t.results as unknown[])?.length ?? 0), 0);
+    const name = labels?.['tekton.dev/pipeline'] ?? 'PipelineRun';
+    return { type: 'pipeline' as const, name, tasks: tasks.length, duration, materials: materials.length, results: totalResults };
+  } else {
+    const steps = (bc?.steps ?? []) as unknown[];
+    const name = labels?.['tekton.dev/pipelineTask'] ?? 'TaskRun';
+    const paramCount = params ? Object.keys(params).length : 0;
+    return { type: 'task' as const, name, steps: steps.length, duration, materials: materials.length, parameters: paramCount };
+  }
 }
 
 function cosignPredicateType(predicateType: string): string {
@@ -207,6 +269,34 @@ export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl
                           </DescriptionListDescription>
                         </DescriptionListGroup>
                       </DescriptionList>
+                      {(() => {
+                        const slsa = extractSlsaSummary(att.payload);
+                        if (!slsa) return null;
+                        return (
+                          <Card style={{ margin: '12px 0' }}>
+                            <CardTitle>SLSA Provenance Summary — {slsa.name}</CardTitle>
+                            <CardBody>
+                              <Flex spaceItems={{ default: 'spaceItemsMd' }}>
+                                {slsa.type === 'pipeline' ? (
+                                  <>
+                                    <FlexItem><StatBox title="Tasks" value={slsa.tasks} /></FlexItem>
+                                    <FlexItem><StatBox title="Duration" value={slsa.duration} /></FlexItem>
+                                    <FlexItem><StatBox title="Materials" value={slsa.materials} /></FlexItem>
+                                    <FlexItem><StatBox title="Results" value={slsa.results} /></FlexItem>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FlexItem><StatBox title="Steps" value={slsa.steps} /></FlexItem>
+                                    <FlexItem><StatBox title="Duration" value={slsa.duration} /></FlexItem>
+                                    <FlexItem><StatBox title="Materials" value={slsa.materials} /></FlexItem>
+                                    <FlexItem><StatBox title="Parameters" value={slsa.parameters} /></FlexItem>
+                                  </>
+                                )}
+                              </Flex>
+                            </CardBody>
+                          </Card>
+                        );
+                      })()}
                       <div style={{ maxHeight: '500px', overflow: 'auto' }}>
                         <JsonTreeView data={att.payload} />
                       </div>
