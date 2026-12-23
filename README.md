@@ -9,10 +9,11 @@ A web application for browsing and verifying cryptographic attestations on conta
 1. **Lists container images** from a Nexus OCI registry, filtering out cosign-internal attestation tags
 2. **Enumerates OCI referrers** (attestations and signatures) attached to each image via the `sha256-*` attestation index tag
 3. **Decodes sigstore bundles** to extract in-toto statement payloads, signer identity from Fulcio certificates, and Rekor transparency log indices
-4. **Renders SLSA provenance** attestations (TaskRun and PipelineRun) with build type, signer, and date in a table view
-5. **Visualises dependency signature reports** with summary statistics, filterable dependency table, and status tooltips
-6. **Verifies signatures on demand** by shelling out to `cosign verify-attestation` — checking the certificate chain against the Fulcio root and the Rekor transparency log
-7. **Links to Rekor search UI** for verified attestations, allowing inspection of the immutable signing event record
+4. **Renders SLSA provenance** attestations (TaskRun and PipelineRun) with build type, signer, date, and summary cards showing task count, duration, materials, and results
+5. **Displays SBOM attestations** (CycloneDX/SPDX) with summary statistics for libraries, files, licensed components, and unique license types
+6. **Visualises dependency signature reports** with summary statistics, filterable dependency table, and status tooltips
+7. **Verifies signatures on demand** by shelling out to `cosign verify-attestation` — checking the certificate chain against the Fulcio root and the Rekor transparency log
+8. **Links to Rekor search UI** for verified attestations, allowing inspection of the immutable signing event record
 
 ## Screenshots
 
@@ -23,6 +24,10 @@ A web application for browsing and verifying cryptographic attestations on conta
 ### SLSA Provenance
 
 ![SLSA Provenance](docs/screenshots/03-slsa-provenance.png)
+
+### SBOM (CycloneDX)
+
+![SBOM](docs/screenshots/06-sbom.png)
 
 ### Dependency Signature Verification Report
 
