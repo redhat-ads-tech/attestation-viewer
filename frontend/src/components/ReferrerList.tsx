@@ -13,6 +13,7 @@
  * extracted from the sigstore bundle's DSSE envelope) as an interactive JSON tree.
  */
 import {
+  Button,
   Label,
   Spinner,
 } from '@patternfly/react-core';
@@ -38,6 +39,8 @@ function referrerTypeLabel(ref: ReferrerInfo): { text: string; color: 'blue' | '
   const predType = ref.annotations?.['dev.sigstore.bundle.predicateType'] ?? '';
   if (predType.includes('slsa.dev/provenance')) return { text: 'SLSA Provenance', color: 'green' };
   if (predType.includes('dependency-signatures')) return { text: 'Dependency Signatures', color: 'orange' };
+  if (predType.includes('cyclonedx.org/bom')) return { text: 'SBOM (CycloneDX)', color: 'purple' };
+  if (predType.includes('spdx.dev/Document')) return { text: 'SBOM (SPDX)', color: 'purple' };
   if (predType.includes('cosign/sign') || predType.includes('sigstore.dev/cosign')) return { text: 'Cosign Signature', color: 'blue' };
   if (ref.artifactType.includes('sigstore')) return { text: 'Sigstore Bundle', color: 'purple' };
   if (ref.artifactType.includes('empty')) return { text: 'Signature', color: 'grey' };
@@ -53,6 +56,7 @@ export function ReferrerList({ referrers, repository, digest }: Props) {
   const [expandedReferrer, setExpandedReferrer] = useState<string | null>(null);
   const [payloadCache, setPayloadCache] = useState<Record<string, unknown>>({});
   const [loadingPayload, setLoadingPayload] = useState<string | null>(null);
+  const [showLargePayload, setShowLargePayload] = useState<Record<string, boolean>>({});
 
   if (referrers.length === 0) {
     return <p style={{ padding: '16px', color: '#6a6e73' }}>No OCI referrers found for this image.</p>;
@@ -127,9 +131,28 @@ export function ReferrerList({ referrers, repository, digest }: Props) {
                     {loadingPayload === ref.digest ? (
                       <Spinner size="md" aria-label="Loading payload" style={{ margin: '16px' }} />
                     ) : payloadCache[ref.digest] ? (
-                      <div style={{ maxHeight: '500px', overflow: 'auto', margin: '8px 0' }}>
-                        <JsonTreeView data={payloadCache[ref.digest]} />
-                      </div>
+                      (() => {
+                        const predType = ref.annotations?.['dev.sigstore.bundle.predicateType'] ?? '';
+                        const isSbom = predType.includes('cyclonedx.org/bom') || predType.includes('spdx.dev/Document');
+                        if (isSbom && !showLargePayload[ref.digest]) {
+                          return (
+                            <div style={{ margin: '16px' }}>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setShowLargePayload((prev) => ({ ...prev, [ref.digest]: true }))}
+                              >
+                                Render raw attestation (large payload)
+                              </Button>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div style={{ maxHeight: '500px', overflow: 'auto', margin: '8px 0' }}>
+                            <JsonTreeView data={payloadCache[ref.digest]} />
+                          </div>
+                        );
+                      })()
                     ) : (
                       <p style={{ padding: '8px', color: '#6a6e73' }}>Could not load payload.</p>
                     )}

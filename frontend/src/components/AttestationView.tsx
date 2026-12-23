@@ -18,6 +18,7 @@
  */
 import { useState, useCallback } from 'react';
 import {
+  Button,
   Card,
   CardBody,
   CardTitle,
@@ -127,6 +128,7 @@ export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [verifyState, setVerifyState] = useState<Record<number, 'idle' | 'verifying' | 'done'>>({});
   const [verifyResults, setVerifyResults] = useState<Record<number, VerificationResult>>({});
+  const [showPayload, setShowPayload] = useState<Record<number, boolean>>({});
 
   const handleVerify = useCallback(async (idx: number, predicateType: string) => {
     if (!repoName || !digestHash) return;
@@ -297,9 +299,27 @@ export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl
                           </Card>
                         );
                       })()}
-                      <div style={{ maxHeight: '500px', overflow: 'auto' }}>
-                        <JsonTreeView data={att.payload} />
-                      </div>
+                      {(() => {
+                        const isSbom = summary.predicateType.includes('cyclonedx.org/bom')
+                          || summary.predicateType.includes('spdx.dev/Document');
+                        if (isSbom && !showPayload[idx]) {
+                          return (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setShowPayload((prev) => ({ ...prev, [idx]: true }))}
+                              style={{ marginTop: '8px' }}
+                            >
+                              Load raw attestation (large payload)
+                            </Button>
+                          );
+                        }
+                        return (
+                          <div style={{ maxHeight: '500px', overflow: 'auto' }}>
+                            <JsonTreeView data={att.payload} />
+                          </div>
+                        );
+                      })()}
                     </Td>
                   </Tr>
                 )}

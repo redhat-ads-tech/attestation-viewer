@@ -132,6 +132,13 @@ public class AttestationService {
                 .toList();
     }
 
+    public List<AttestationDetail> getSbomAttestations(String repository, String digest) {
+        return getAllAttestations(repository, digest).stream()
+                .filter(d -> d.summary().predicateType().contains("cyclonedx.org/bom")
+                          || d.summary().predicateType().contains("spdx.dev/Document"))
+                .toList();
+    }
+
     /**
      * Fetches a single attestation from its sigstore bundle in the registry.
      *
@@ -192,6 +199,15 @@ public class AttestationService {
             JsonNode meta = predicate.get("metadata");
             if (meta != null && meta.has("timestamp")) {
                 date = meta.get("timestamp").asText();
+            }
+        } else if (predicateType.contains("cyclonedx.org/bom") || predicateType.contains("spdx.dev/Document")) {
+            JsonNode meta = predicate.get("metadata");
+            if (meta != null && meta.has("timestamp")) {
+                date = meta.get("timestamp").asText();
+            }
+            JsonNode component = meta != null ? meta.get("component") : null;
+            if (component != null && component.has("name")) {
+                buildType = component.get("name").asText();
             }
         }
 

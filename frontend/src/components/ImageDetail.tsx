@@ -46,6 +46,7 @@ import type { ImageInfo, TagInfo, ReferrerInfo, AttestationDetail } from '../typ
 import { ReferrerList } from './ReferrerList';
 import { AttestationView } from './AttestationView';
 import { DependencyReportView } from './DependencyReportView';
+import { SbomView } from './SbomView';
 
 interface Props {
   image: ImageInfo;
@@ -95,6 +96,9 @@ export function ImageDetail({ image, tag, onBack }: Props) {
 
   const slsaAttestations = attestations.filter(
     (a) => a.summary.predicateType.includes('slsa.dev/provenance')
+  );
+  const sbomAttestations = attestations.filter(
+    (a) => a.summary.predicateType.includes('cyclonedx.org/bom') || a.summary.predicateType.includes('spdx.dev/Document')
   );
   const depSigAttestations = attestations.filter(
     (a) => a.summary.predicateType.includes('dependency-signatures')
@@ -221,6 +225,21 @@ export function ImageDetail({ image, tag, onBack }: Props) {
             </Tab>
             <Tab
               eventKey={2}
+              title={
+                <TabTitleText>
+                  SBOM{' '}
+                  <Label isCompact color="purple">{sbomAttestations.length}</Label>
+                </TabTitleText>
+              }
+            >
+              {loadingAttestations ? (
+                <Spinner aria-label="Loading" style={{ margin: '24px' }} />
+              ) : (
+                <SbomView attestations={sbomAttestations} repoName={repoName} digestHash={digestHash} rekorUiUrl={rekorUiUrl} />
+              )}
+            </Tab>
+            <Tab
+              eventKey={3}
               title={
                 <TabTitleText>
                   Dependency Signatures{' '}
