@@ -2,7 +2,7 @@
  * Displays CycloneDX or SPDX SBOM attestations with a summary card
  * showing component counts and license statistics.
  */
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   Button,
   Card,
@@ -31,6 +31,7 @@ interface Props {
   repoName?: string;
   digestHash?: string;
   rekorUiUrl?: string;
+  tpaUiUrl?: string;
 }
 
 function StatBox({ title, value }: { title: string; value: string | number }) {
@@ -63,8 +64,10 @@ function extractSbomSummary(payload: Record<string, unknown>) {
   const propMap = new Map(properties.map((p) => [p.name, p.value]));
   const repoUrl = propMap.get('syft:image:labels:org.opencontainers.image.source') ?? '';
   const commitSha = propMap.get('syft:image:labels:org.opencontainers.image.revision') ?? '';
-  const imageName = propMap.get('syft:image:labels:name') ?? '';
-  const imageSummary = propMap.get('syft:image:labels:summary') ?? '';
+  const imageName = propMap.get('syft:image:labels:name')
+    ?? propMap.get('syft:image:labels:org.opencontainers.image.title') ?? '';
+  const imageSummary = propMap.get('syft:image:labels:summary')
+    ?? propMap.get('syft:image:labels:org.opencontainers.image.description') ?? '';
 
   const libraries = components.filter((c) => c.type === 'library');
   const files = components.filter((c) => c.type === 'file');
@@ -98,10 +101,12 @@ function extractSbomSummary(payload: Record<string, unknown>) {
   };
 }
 
-export function SbomView({ attestations, repoName, digestHash, rekorUiUrl }: Props) {
+export function SbomView({ attestations, repoName, digestHash, rekorUiUrl, tpaUiUrl }: Props) {
   const [verifyStatus, setVerifyStatus] = useState<'idle' | 'verifying' | 'done'>('idle');
   const [verifyResult, setVerifyResult] = useState<VerificationResult | null>(null);
   const [showPayload, setShowPayload] = useState(false);
+  const [tpaLink, setTpaLink] = useState<string | null>(null);
+  const [tpaLinkLoading, setTpaLinkLoading] = useState(false);
 
   const handleVerify = useCallback(async () => {
     if (!repoName || !digestHash) return;
@@ -123,6 +128,23 @@ export function SbomView({ attestations, repoName, digestHash, rekorUiUrl }: Pro
     setVerifyStatus('done');
   }, [repoName, digestHash, attestations]);
 
+  const handleResolveTpa = useCallback(async () => {
+    if (attestations.length === 0) return;
+    const pred = attestations[0].payload?.predicate as Record<string, unknown> | undefined;
+    const serialNumber = pred?.serialNumber as string | undefined;
+    if (!serialNumber) return;
+
+    setTpaLinkLoading(true);
+    try {
+      const res = await fetch(`/api/tpa-link?serialNumber=${encodeURIComponent(serialNumber)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.url) setTpaLink(data.url);
+      }
+    } catch {}
+    setTpaLinkLoading(false);
+  }, [attestations]);
+
   if (attestations.length === 0) {
     return <p style={{ padding: '16px', color: '#6a6e73' }}>No SBOM attestation found for this image.</p>;
   }
@@ -135,6 +157,7 @@ export function SbomView({ attestations, repoName, digestHash, rekorUiUrl }: Pro
   }
 
   const cert = att.summary.verification;
+  const sbomSha256 = (att.payload as Record<string, unknown>)._sbomSha256 as string | undefined;
 
   return (
     <div style={{ marginTop: '16px' }}>
@@ -229,7 +252,32 @@ export function SbomView({ attestations, repoName, digestHash, rekorUiUrl }: Pro
       </Card>
 
       <Card style={{ marginBottom: '16px' }}>
-        <CardTitle>SBOM Summary — {summary.name}</CardTitle>
+        <CardTitle>
+          SBOM Summary — {summary.name}
+          <span style={{ marginLeft: '16px' }}>
+            {tpaLinkLoading ? (
+              <Spinner size="md" aria-label="Resolving" />
+            ) : tpaLink ? (
+              <Label color="blue" isCompact>
+                <a href={tpaLink} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>
+                  View in Trusted Profile Analyzer
+                </a>
+              </Label>
+            ) : (
+              <Tooltip content="Look up this SBOM in Red Hat Trusted Profile Analyzer by its serialNumber." maxWidth="320px">
+                <Label
+                  color="grey"
+                  icon={<QuestionCircleIcon />}
+                  isCompact
+                  onClick={handleResolveTpa}
+                  style={{ cursor: 'pointer' }}
+                >
+                  Resolve in TPA
+                </Label>
+              </Tooltip>
+            )}
+          </span>
+        </CardTitle>
         <CardBody>
           {summary.imageName && (
             <DescriptionList isHorizontal style={{ marginBottom: '12px' }}>

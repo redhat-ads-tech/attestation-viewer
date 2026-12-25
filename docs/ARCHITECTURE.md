@@ -195,7 +195,8 @@ attestation-viewer/
 │   │   │   ├── OciRegistryClient.java   ← Docker Registry HTTP V2 API client
 │   │   │   ├── AttestationService.java  ← Orchestrates registry + cosign
 │   │   │   ├── CertificateParser.java   ← Extracts identity from Fulcio certs in bundles
-│   │   │   └── CosignRunner.java        ← Shells out to cosign CLI for verification
+│   │   │   ├── CosignRunner.java        ← Shells out to cosign CLI for verification
+│   │   │   └── TpaClient.java           ← Resolves SBOM deep links via TPA API
 │   │   └── rest/
 │   │       ├── AttestationResource.java ← REST endpoints (/api/*)
 │   │       └── SpaRoutingFilter.java    ← Routes non-API paths to index.html
@@ -213,7 +214,9 @@ attestation-viewer/
 │   │       ├── ImageList.tsx            ← Master-detail image browser
 │   │       ├── ImageDetail.tsx          ← Image detail with referrers + attestation tabs
 │   │       ├── ReferrerList.tsx         ← OCI referrer table with expandable payloads
+│   │       ├── CosignSignatureView.tsx  ← Cosign image signature with verify
 │   │       ├── AttestationView.tsx      ← SLSA provenance table with per-row verify
+│   │       ├── SbomView.tsx             ← CycloneDX/SPDX SBOM with TPA deep link
 │   │       ├── DependencyReportView.tsx ← Dependency signature report visualization
 │   │       ├── JsonTreeView.tsx         ← Interactive expand/collapse JSON viewer
 │   │       └── InfoModal.tsx            ← System info modal (cosign version, TAS endpoints)
@@ -233,10 +236,20 @@ All configuration is managed via a ConfigMap (`deploy/configmap.yaml`), making t
 
 | ConfigMap Key | Description | Example |
 |---|---|---|
-| `ATTESTATION_VIEWER_REGISTRY_HOST` | Nexus OCI registry hostname for the tenant | `nexus-oci-9xhds.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_REGISTRY_HOST` | Nexus OCI registry hostname for the tenant | `nexus-oci-2h5bb.apps.ocp.example.com` |
 | `ATTESTATION_VIEWER_REGISTRY_SCHEME` | Registry URL scheme | `https` |
 | `ATTESTATION_VIEWER_COSIGN_TUF_MIRROR` | TUF mirror URL for cosign trust root | `https://tuf-trusted-artifact-signer.apps.ocp.example.com` |
 | `ATTESTATION_VIEWER_REKOR_UI_URL` | Rekor search UI URL (for log index links) | `https://rekor-search-ui-trusted-artifact-signer.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_TPA_UI_URL` | TPA UI base URL (for SBOM deep links) | `https://tpa-2h5bb.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_TPA_API_URL` | TPA API base URL (for SBOM lookup) | `https://tpa-2h5bb.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_TPA_KEYCLOAK_URL` | Keycloak realm URL for TPA token | `https://sso.apps.ocp.example.com/realms/sso` |
+| `ATTESTATION_VIEWER_TPA_CLIENT_ID` | Keycloak client ID for TPA API access | `tpa-cli` |
+
+Secret (not in ConfigMap):
+
+| Key | Description | Source |
+|---|---|---|
+| `ATTESTATION_VIEWER_TPA_CLIENT_SECRET` | Keycloak client secret for TPA API | `oidc-cli` secret in `tpa-{guid}` namespace |
 
 Runtime-only env vars (not in ConfigMap):
 
@@ -247,16 +260,21 @@ Runtime-only env vars (not in ConfigMap):
 
 ## Attestation Types
 
-The app displays four types of OCI referrers attached to each container image:
+The app displays five types of OCI referrers attached to each container image, each with a dedicated tab:
 
-| Type | Predicate Type | Created By | Content |
-|------|---------------|------------|---------|
-| SLSA Provenance (TaskRun) | `https://slsa.dev/provenance/v0.2` | Tekton Chains (automatic) | Build task params, source, builder ID |
-| SLSA Provenance (PipelineRun) | `https://slsa.dev/provenance/v0.2` | Tekton Chains (automatic) | Full pipeline — all tasks, params, results, timestamps |
-| Cosign Signature | `https://sigstore.dev/cosign/sign/v1` | Tekton Chains (automatic) | Keyless signature on the image digest |
-| Dependency Signatures | `https://lightwell.redhat.com/dependency-signatures/v1` | `attest-dependency-report` task | Maven + Lightwell dependency signature verification report |
+| Type | Predicate Type | Created By | Tab | Content |
+|------|---------------|------------|-----|---------|
+| Cosign Signature | `https://sigstore.dev/cosign/sign/v1` | Tekton Chains (automatic) | Cosign Signature | Keyless signature on the image digest |
+| SLSA Provenance (TaskRun) | `https://slsa.dev/provenance/v0.2` | Tekton Chains (automatic) | SLSA Provenance | Build task params, source, builder ID |
+| SLSA Provenance (PipelineRun) | `https://slsa.dev/provenance/v0.2` | Tekton Chains (automatic) | SLSA Provenance | Full pipeline — all tasks, params, results, timestamps |
+| SBOM (CycloneDX) | `https://cyclonedx.org/bom` | `attest-sbom` task | SBOM | CycloneDX bill of materials with component and license inventory |
+| Dependency Signatures | `https://lightwell.redhat.com/dependency-signatures/v1` | `attest-dependency-report` task | Dependency Signatures | Maven + Lightwell dependency signature verification report |
 
-All attestations are stored in the unified sigstore-bundle format (`application/vnd.dev.sigstore.bundle.v0.3+json`) and signed keylessly via Fulcio/Rekor.
+All referrers are stored in the unified sigstore-bundle format (`application/vnd.dev.sigstore.bundle.v0.3+json`) and signed keylessly via Fulcio/Rekor.
+
+### Cosign Image Signature
+
+The cosign signature is verified using `cosign verify` (not `verify-attestation`). Its payload is a simple signing envelope (`application/vnd.dev.cosign.simplesigning.v1+json`) containing the image reference and digest — not an in-toto statement. The signing identity comes from the Fulcio certificate embedded in the sigstore bundle.
 
 ### SLSA Provenance (Tekton Chains)
 
@@ -346,3 +364,52 @@ Predicate type: `https://lightwell.redhat.com/dependency-signatures/v1`
 |------|-------------------|---------------------|
 | `maven-central` | PGP `.asc` detached signatures | GPG verify via `--status-fd` (GOODSIG/NO_PUBKEY/BADSIG) |
 | `lightwell` | Sigstore `.provenance.sigstore.json` bundles | `cosign verify-blob-attestation` against signing key |
+
+### SBOM (CycloneDX)
+
+The CycloneDX SBOM attestation is generated by the `attest-sbom` pipeline task, which runs `syft` to scan the built container image and then attests the resulting CycloneDX JSON onto the image using `cosign attest --type cyclonedx`.
+
+The SBOM tab displays:
+- **Build Context**: component name, format/version, repository, commit, signer certificate
+- **SBOM Summary**: libraries, files, licensed components, unique license types — extracted from the CycloneDX `components` array
+- **Image metadata**: base image name and description from `syft:image:labels:name` (or `org.opencontainers.image.title`) and `syft:image:labels:summary` (or `org.opencontainers.image.description`)
+
+SBOM payloads are large (2+ MB). The JSON tree rendering is deferred behind a "Render raw attestation" button to avoid browser slowdown.
+
+## TPA (Trusted Profile Analyzer) Integration
+
+The SBOM tab provides a deep link to the same SBOM stored in Red Hat Trusted Profile Analyzer (TPA). Since TPA assigns its own internal IDs to SBOMs, the app resolves the link at runtime via the TPA API.
+
+### Resolution Flow
+
+```
+Attestation-Viewer                    Keycloak                TPA
+      |                                  |                     |
+      |-- client_credentials grant ----->|                     |
+      |<-- access_token ----------------|                     |
+      |                                                        |
+      |-- GET /api/v3/sbom?q=document_id~{serialNumber} ----->|
+      |<-- { items: [{ id: "urn:uuid:..." }] } ---------------|
+      |                                                        |
+      |-- construct link: /sboms/{id} ----------------------->|
+```
+
+1. The CycloneDX SBOM contains a `serialNumber` field (e.g. `urn:uuid:d5564311-...`)
+2. The backend acquires an access token from Keycloak using the `tpa-cli` client (client_credentials grant)
+3. It searches TPA via `GET /api/v3/sbom?q=document_id~{serialNumber}` — a field-specific contains filter on the TPA document_id
+4. TPA returns the SBOM with its assigned `id` (e.g. `urn:uuid:01a2acaf-...`)
+5. The frontend constructs the deep link: `{tpaUiUrl}/sboms/{id}`
+
+### Configuration
+
+The TPA integration requires these additional config properties:
+
+| Property | Env Var | Description |
+|----------|---------|-------------|
+| `attestation-viewer.tpa.ui-url` | `ATTESTATION_VIEWER_TPA_UI_URL` | TPA UI base URL |
+| `attestation-viewer.tpa.api-url` | `ATTESTATION_VIEWER_TPA_API_URL` | TPA API base URL |
+| `attestation-viewer.tpa.keycloak-url` | `ATTESTATION_VIEWER_TPA_KEYCLOAK_URL` | Keycloak realm URL for token acquisition |
+| `attestation-viewer.tpa.client-id` | `ATTESTATION_VIEWER_TPA_CLIENT_ID` | Keycloak client ID (default: `tpa-cli`) |
+| `attestation-viewer.tpa.client-secret` | `ATTESTATION_VIEWER_TPA_CLIENT_SECRET` | Keycloak client secret (from `oidc-cli` secret in `tpa-{guid}` namespace) |
+
+The client secret should be stored in a Kubernetes Secret, not the ConfigMap.

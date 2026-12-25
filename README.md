@@ -1,6 +1,6 @@
 # Attestation Viewer
 
-A web application for browsing and verifying cryptographic attestations on container images in an OCI registry. Built for the Lightwell Patch to Production workshop to visualise Tekton Chains SLSA provenance, cosign signatures, and custom dependency signature verification reports.
+A web application for browsing and verifying cryptographic attestations on container images in an OCI registry. Built for the Lightwell Patch to Production workshop to visualise Tekton Chains SLSA provenance, cosign image signatures, CycloneDX SBOMs, and custom dependency signature verification reports.
 
 ![Image List](docs/screenshots/01-image-list.png)
 
@@ -9,11 +9,12 @@ A web application for browsing and verifying cryptographic attestations on conta
 1. **Lists container images** from a Nexus OCI registry, filtering out cosign-internal attestation tags
 2. **Enumerates OCI referrers** (attestations and signatures) attached to each image via the `sha256-*` attestation index tag
 3. **Decodes sigstore bundles** to extract in-toto statement payloads, signer identity from Fulcio certificates, and Rekor transparency log indices
-4. **Renders SLSA provenance** attestations (TaskRun and PipelineRun) with build type, signer, date, and summary cards showing task count, duration, materials, and results
-5. **Displays SBOM attestations** (CycloneDX/SPDX) with summary statistics for libraries, files, licensed components, and unique license types
-6. **Visualises dependency signature reports** with summary statistics, filterable dependency table, and status tooltips
-7. **Verifies signatures on demand** by shelling out to `cosign verify-attestation` — checking the certificate chain against the Fulcio root and the Rekor transparency log
-8. **Links to Rekor search UI** for verified attestations, allowing inspection of the immutable signing event record
+4. **Displays cosign image signatures** with signer identity, OIDC issuer, and on-demand signature verification via `cosign verify`
+5. **Renders SLSA provenance** attestations (TaskRun and PipelineRun) with summary cards showing task count, duration, materials, and results
+6. **Displays SBOM attestations** (CycloneDX/SPDX) with summary statistics for libraries, files, licensed components, and unique license types — with deep-link to Trusted Profile Analyzer (TPA)
+7. **Visualises dependency signature reports** with summary statistics, filterable dependency table, and status tooltips
+8. **Verifies signatures on demand** by shelling out to `cosign verify-attestation` or `cosign verify` — checking the certificate chain against the Fulcio root and the Rekor transparency log
+9. **Links to Rekor search UI** for verified attestations, allowing inspection of the immutable signing event record
 
 ## Screenshots
 
@@ -21,21 +22,25 @@ A web application for browsing and verifying cryptographic attestations on conta
 
 ![Image Detail](docs/screenshots/02-image-detail.png)
 
+### Cosign Image Signature
+
+![Cosign Signature](docs/screenshots/03-cosign-signature.png)
+
 ### SLSA Provenance
 
-![SLSA Provenance](docs/screenshots/03-slsa-provenance.png)
+![SLSA Provenance](docs/screenshots/04-slsa-provenance.png)
 
-### SBOM (CycloneDX)
+### SBOM (CycloneDX) with TPA Deep Link
 
-![SBOM](docs/screenshots/06-sbom.png)
+![SBOM](docs/screenshots/05-sbom.png)
 
 ### Dependency Signature Verification Report
 
-![Dependency Signatures](docs/screenshots/05-dependency-signatures.png)
+![Dependency Signatures](docs/screenshots/06-dependency-signatures.png)
 
 ### System Information
 
-![Info Modal](docs/screenshots/04-info-modal.png)
+![Info Modal](docs/screenshots/07-info-modal.png)
 
 ## Technology Stack
 
@@ -99,16 +104,33 @@ The deployment uses an init container to fetch the cosign binary from the cluste
 
 ### Configuration
 
-All tenant-specific configuration is in `deploy/configmap.yaml`:
+All tenant-specific configuration is managed via ConfigMap and Secrets. For per-tenant deployment via ArgoCD, create one set per tenant with the appropriate values.
+
+**ConfigMap** (`deploy/configmap.yaml`):
+
+| Key | Description | Example |
+|-----|-------------|---------|
+| `ATTESTATION_VIEWER_REGISTRY_HOST` | Nexus OCI registry hostname | `nexus-oci-2h5bb.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_REGISTRY_SCHEME` | Registry URL scheme | `https` |
+| `ATTESTATION_VIEWER_COSIGN_TUF_MIRROR` | TUF mirror URL for cosign trust root | `https://tuf-trusted-artifact-signer.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_REKOR_UI_URL` | Rekor search UI URL (for log index links) | `https://rekor-search-ui-trusted-artifact-signer.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_TPA_UI_URL` | TPA UI base URL (for SBOM deep links) | `https://tpa-2h5bb.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_TPA_API_URL` | TPA API base URL (for SBOM lookup) | `https://tpa-2h5bb.apps.ocp.example.com` |
+| `ATTESTATION_VIEWER_TPA_KEYCLOAK_URL` | Keycloak realm URL for TPA token | `https://sso.apps.ocp.example.com/realms/sso` |
+| `ATTESTATION_VIEWER_TPA_CLIENT_ID` | Keycloak client ID for TPA API access | `tpa-cli` |
+
+**Secret** (for TPA API authentication):
+
+| Key | Description | Source |
+|-----|-------------|--------|
+| `ATTESTATION_VIEWER_TPA_CLIENT_SECRET` | Keycloak client secret for `tpa-cli` | From `oidc-cli` secret in `tpa-{guid}` namespace |
+
+**Runtime env vars** (not in ConfigMap — set directly in Deployment):
 
 | Key | Description |
 |-----|-------------|
-| `ATTESTATION_VIEWER_REGISTRY_HOST` | Nexus OCI registry hostname |
-| `ATTESTATION_VIEWER_REGISTRY_SCHEME` | Registry URL scheme (`https`) |
-| `ATTESTATION_VIEWER_COSIGN_TUF_MIRROR` | TUF mirror URL for cosign trust root |
-| `ATTESTATION_VIEWER_REKOR_UI_URL` | Rekor search UI URL |
-
-For per-tenant deployment via ArgoCD, create one ConfigMap per tenant with the appropriate registry host.
+| `HOME` | Set to `/tmp` for cosign TUF cache writability |
+| `ATTESTATION_VIEWER_COSIGN_BIN` | Path to cosign binary (from init container) |
 
 ## API Endpoints
 
@@ -117,7 +139,9 @@ For per-tenant deployment via ArgoCD, create one ConfigMap per tenant with the a
 | `GET` | `/api/images` | List all image repositories and their tags |
 | `GET` | `/api/referrers/{repo}/{digest}` | List OCI referrers for an image |
 | `GET` | `/api/attestations/{repo}/{digest}` | Decoded attestation payloads with signer metadata |
-| `POST` | `/api/verify/{repo}/{digest}?type=...` | Cryptographic verification via cosign |
+| `POST` | `/api/verify/{repo}/{digest}?type=...` | Cryptographic attestation verification via cosign |
+| `POST` | `/api/verify-signature/{repo}/{digest}` | Cryptographic image signature verification via cosign |
+| `GET` | `/api/tpa-link?serialNumber=...` | Resolve TPA deep link for an SBOM by its CycloneDX serialNumber |
 | `GET` | `/api/info` | System info (cosign version, TAS endpoints) |
 | `GET` | `/api/config` | Frontend configuration |
 | `GET` | `/q/health/live` | Liveness probe |

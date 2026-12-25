@@ -47,6 +47,7 @@ import { ReferrerList } from './ReferrerList';
 import { AttestationView } from './AttestationView';
 import { DependencyReportView } from './DependencyReportView';
 import { SbomView } from './SbomView';
+import { CosignSignatureView } from './CosignSignatureView';
 
 interface Props {
   image: ImageInfo;
@@ -62,6 +63,7 @@ export function ImageDetail({ image, tag, onBack }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string | number>(0);
   const [rekorUiUrl, setRekorUiUrl] = useState('');
+  const [tpaUiUrl, setTpaUiUrl] = useState('');
 
   const repoName = image.repository.replace(/^oci\//, '');
   const digestHash = tag.digest.replace('sha256:', '');
@@ -69,7 +71,10 @@ export function ImageDetail({ image, tag, onBack }: Props) {
   useEffect(() => {
     fetch('/api/config')
       .then((res) => res.json())
-      .then((data) => { if (data.rekorUiUrl) setRekorUiUrl(data.rekorUiUrl); })
+      .then((data) => {
+        if (data.rekorUiUrl) setRekorUiUrl(data.rekorUiUrl);
+        if (data.tpaUiUrl) setTpaUiUrl(data.tpaUiUrl);
+      })
       .catch(() => {});
     fetch(`/api/referrers/${repoName}/${digestHash}`)
       .then((res) => res.json())
@@ -94,6 +99,9 @@ export function ImageDetail({ image, tag, onBack }: Props) {
       });
   }, [repoName, digestHash]);
 
+  const cosignSignatures = attestations.filter(
+    (a) => a.summary.predicateType.includes('sigstore.dev/cosign/sign')
+  );
   const slsaAttestations = attestations.filter(
     (a) => a.summary.predicateType.includes('slsa.dev/provenance')
   );
@@ -174,7 +182,7 @@ export function ImageDetail({ image, tag, onBack }: Props) {
                   <Spinner size="sm" />
                 ) : (
                   <Label color={attestations.length > 0 ? 'green' : 'grey'}>
-                    {attestations.length} attestation{attestations.length !== 1 ? 's' : ''}
+                    {slsaAttestations.length + sbomAttestations.length + depSigAttestations.length} attestation{(slsaAttestations.length + sbomAttestations.length + depSigAttestations.length) !== 1 ? 's' : ''}, {cosignSignatures.length} signature{cosignSignatures.length !== 1 ? 's' : ''}
                   </Label>
                 )}
               </DescriptionListDescription>
@@ -212,6 +220,21 @@ export function ImageDetail({ image, tag, onBack }: Props) {
               eventKey={1}
               title={
                 <TabTitleText>
+                  Cosign Signature{' '}
+                  <Label isCompact color="blue">{cosignSignatures.length}</Label>
+                </TabTitleText>
+              }
+            >
+              {loadingAttestations ? (
+                <Spinner aria-label="Loading" style={{ margin: '24px' }} />
+              ) : (
+                <CosignSignatureView attestations={cosignSignatures} repoName={repoName} digestHash={digestHash} rekorUiUrl={rekorUiUrl} />
+              )}
+            </Tab>
+            <Tab
+              eventKey={2}
+              title={
+                <TabTitleText>
                   SLSA Provenance{' '}
                   <Label isCompact color="green">{slsaAttestations.length}</Label>
                 </TabTitleText>
@@ -224,7 +247,7 @@ export function ImageDetail({ image, tag, onBack }: Props) {
               )}
             </Tab>
             <Tab
-              eventKey={2}
+              eventKey={3}
               title={
                 <TabTitleText>
                   SBOM{' '}
@@ -235,11 +258,11 @@ export function ImageDetail({ image, tag, onBack }: Props) {
               {loadingAttestations ? (
                 <Spinner aria-label="Loading" style={{ margin: '24px' }} />
               ) : (
-                <SbomView attestations={sbomAttestations} repoName={repoName} digestHash={digestHash} rekorUiUrl={rekorUiUrl} />
+                <SbomView attestations={sbomAttestations} repoName={repoName} digestHash={digestHash} rekorUiUrl={rekorUiUrl} tpaUiUrl={tpaUiUrl} />
               )}
             </Tab>
             <Tab
-              eventKey={3}
+              eventKey={4}
               title={
                 <TabTitleText>
                   Dependency Signatures{' '}

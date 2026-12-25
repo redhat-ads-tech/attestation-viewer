@@ -165,6 +165,35 @@ public class CosignRunner {
     }
 
     /**
+     * Cryptographically verifies the cosign image signature (not an attestation).
+     * Uses {@code cosign verify} instead of {@code cosign verify-attestation}.
+     */
+    public VerificationResult verifySignature(String imageRef) {
+        initialize();
+        try {
+            var args = new ArrayList<>(List.of(
+                    "verify",
+                    "--certificate-identity-regexp=.*",
+                    "--certificate-oidc-issuer-regexp=.*"));
+            args.add(imageRef);
+
+            LOG.infof("[cosign] Verifying signature: image=%s", imageRef);
+            var result = runCosign(args, 30);
+
+            if (result.exitCode() != 0) {
+                LOG.warnf("[cosign] verify failed: %s", result.stderr());
+                return VerificationResult.failure(result.stderr().lines().findFirst().orElse("verification failed"));
+            }
+
+            return parseVerificationOutput(result.stderr());
+
+        } catch (Exception e) {
+            LOG.errorf(e, "[cosign] Error verifying signature for %s", imageRef);
+            return VerificationResult.failure(e.getMessage());
+        }
+    }
+
+    /**
      * Parses cosign's stderr output for certificate identity and OIDC issuer information.
      * Cosign prints these when the {@code -d} flag is used; without it, we get a basic
      * success confirmation and return a verified result without identity details.

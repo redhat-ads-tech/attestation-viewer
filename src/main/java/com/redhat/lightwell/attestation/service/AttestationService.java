@@ -71,7 +71,7 @@ public class AttestationService {
     /**
      * Fetches and decodes all attestations for an image directly from the OCI registry.
      *
-     * <p>Skips cosign signature referrers ({@code sigstore.dev/cosign/sign}) since they
+     * <p>Includes cosign signature referrers ({@code sigstore.dev/cosign/sign}) since they
      * are signatures, not attestations. For each attestation bundle, extracts the in-toto
      * statement payload and the signer identity from the embedded Fulcio certificate.
      *
@@ -89,7 +89,6 @@ public class AttestationService {
                         ? ref.annotations().getOrDefault("dev.sigstore.bundle.predicateType", "")
                         : "";
                 if (predType.isEmpty()) continue;
-                if (predType.contains("sigstore.dev/cosign/sign")) continue;
 
                 try {
                     var detail = fetchAttestationFromBundle(repository, ref, index);
@@ -118,6 +117,11 @@ public class AttestationService {
     public VerificationResult verifyAttestation(String repository, String digest, String predicateType) {
         String imageRef = registryHost + "/" + repository + "@" + digest;
         return cosignRunner.verifyAttestation(imageRef, predicateType);
+    }
+
+    public VerificationResult verifySignature(String repository, String digest) {
+        String imageRef = registryHost + "/" + repository + "@" + digest;
+        return cosignRunner.verifySignature(imageRef);
     }
 
     public List<AttestationDetail> getSlsaProvenance(String repository, String digest) {
@@ -175,8 +179,14 @@ public class AttestationService {
         byte[] payloadBytes = Base64.getDecoder().decode(envelope.get("payload").asText());
         var statement = mapper.readTree(payloadBytes);
 
-        String predicateType = statement.has("predicateType")
-                ? statement.get("predicateType").asText() : "unknown";
+        String predicateType;
+        if (statement.has("predicateType")) {
+            predicateType = statement.get("predicateType").asText();
+        } else if (ref.annotations() != null) {
+            predicateType = ref.annotations().getOrDefault("dev.sigstore.bundle.predicateType", "unknown");
+        } else {
+            predicateType = "unknown";
+        }
         JsonNode predicate = statement.has("predicate")
                 ? statement.get("predicate") : mapper.createObjectNode();
 
@@ -208,6 +218,17 @@ public class AttestationService {
             JsonNode component = meta != null ? meta.get("component") : null;
             if (component != null && component.has("name")) {
                 buildType = component.get("name").asText();
+            }
+            // Compute SHA256 of the SBOM predicate for TPA deep-linking
+            try {
+                byte[] predicateBytes = mapper.writeValueAsBytes(predicate);
+                var digest = java.security.MessageDigest.getInstance("SHA-256");
+                byte[] hash = digest.digest(predicateBytes);
+                String hex = java.util.HexFormat.of().formatHex(hash);
+                ((com.fasterxml.jackson.databind.node.ObjectNode) statement)
+                        .put("_sbomSha256", hex);
+            } catch (Exception e) {
+                LOG.debugf("[attestation] Failed to compute SBOM SHA256: %s", e.getMessage());
             }
         }
 

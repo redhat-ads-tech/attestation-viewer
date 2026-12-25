@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.redhat.lightwell.attestation.model.*;
 import com.redhat.lightwell.attestation.service.AttestationService;
 import com.redhat.lightwell.attestation.service.CosignRunner;
+import com.redhat.lightwell.attestation.service.TpaClient;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
@@ -43,6 +44,9 @@ public class AttestationResource {
 
     @Inject
     CosignRunner cosignRunner;
+
+    @Inject
+    TpaClient tpaClient;
 
     /** Lists all image repositories in the configured OCI registry with their tags. */
     @GET
@@ -153,6 +157,15 @@ public class AttestationResource {
         return attestationService.verifyAttestation("oci/" + repo, "sha256:" + digest, predicateType);
     }
 
+    /** Verifies the cosign image signature using {@code cosign verify}. */
+    @POST
+    @Path("/verify-signature/{repo}/{digest}")
+    public VerificationResult verifySignature(
+            @PathParam("repo") String repo,
+            @PathParam("digest") String digest) {
+        return attestationService.verifySignature("oci/" + repo, "sha256:" + digest);
+    }
+
     @ConfigProperty(name = "attestation-viewer.rekor.ui-url", defaultValue = "")
     String rekorUiUrl;
 
@@ -162,11 +175,28 @@ public class AttestationResource {
     @ConfigProperty(name = "attestation-viewer.registry.host")
     String registryHost;
 
-    /** Returns frontend configuration including the Rekor search UI URL. */
+    @ConfigProperty(name = "attestation-viewer.tpa.ui-url", defaultValue = "")
+    String tpaUiUrl;
+
+    /** Returns frontend configuration including the Rekor search UI URL and TPA URL. */
     @GET
     @Path("/config")
     public Map<String, String> getConfig() {
-        return Map.of("status", "ok", "rekorUiUrl", rekorUiUrl);
+        return Map.of("status", "ok", "rekorUiUrl", rekorUiUrl, "tpaUiUrl", tpaUiUrl);
+    }
+
+    /** Resolves a TPA deep link for an SBOM by its CycloneDX serialNumber. */
+    @GET
+    @Path("/tpa-link")
+    public Response getTpaLink(@QueryParam("serialNumber") String serialNumber) {
+        if (serialNumber == null || serialNumber.isBlank()) {
+            return Response.status(Response.Status.BAD_REQUEST).entity(Map.of("error", "serialNumber required")).build();
+        }
+        String link = tpaClient.resolveSbomLink(serialNumber);
+        if (link == null) {
+            return Response.status(Response.Status.NOT_FOUND).entity(Map.of("error", "SBOM not found in TPA")).build();
+        }
+        return Response.ok(Map.of("url", link)).build();
     }
 
     /** Returns system info: cosign version, registry, and TAS endpoints. */
