@@ -59,6 +59,7 @@ function extractSbomSummary(payload: Record<string, unknown>) {
   const name = component?.name ?? 'SBOM';
   const format = (pred.bomFormat as string) ?? '';
   const specVersion = (pred.specVersion as string) ?? '';
+  const serialNumber = (pred.serialNumber as string) ?? '';
 
   const properties = (meta?.properties ?? []) as Array<{ name: string; value: string }>;
   const propMap = new Map(properties.map((p) => [p.name, p.value]));
@@ -89,6 +90,7 @@ function extractSbomSummary(payload: Record<string, unknown>) {
     name,
     format,
     specVersion,
+    serialNumber,
     repoUrl,
     commitSha,
     imageName,
@@ -279,8 +281,16 @@ export function SbomView({ attestations, repoName, digestHash, rekorUiUrl, tpaUi
           </span>
         </CardTitle>
         <CardBody>
-          {summary.imageName && (
-            <DescriptionList isHorizontal style={{ marginBottom: '12px' }}>
+          <DescriptionList isHorizontal style={{ marginBottom: '12px' }}>
+            {summary.serialNumber && (
+              <DescriptionListGroup>
+                <DescriptionListTerm>Serial No</DescriptionListTerm>
+                <DescriptionListDescription>
+                  <code style={{ fontSize: '12px' }}>{summary.serialNumber}</code>
+                </DescriptionListDescription>
+              </DescriptionListGroup>
+            )}
+            {summary.imageName && (
               <DescriptionListGroup>
                 <DescriptionListTerm>Image</DescriptionListTerm>
                 <DescriptionListDescription>
@@ -290,8 +300,8 @@ export function SbomView({ attestations, repoName, digestHash, rekorUiUrl, tpaUi
                   )}
                 </DescriptionListDescription>
               </DescriptionListGroup>
-            </DescriptionList>
-          )}
+            )}
+          </DescriptionList>
           <Flex spaceItems={{ default: 'spaceItemsMd' }}>
             <FlexItem><StatBox title="Libraries" value={summary.libraries} /></FlexItem>
             <FlexItem><StatBox title="Files" value={summary.files} /></FlexItem>
